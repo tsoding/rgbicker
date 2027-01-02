@@ -77,6 +77,15 @@ function platform_fill_text(x, y, text_ptr, size, color) {
     ctx.fillText(text, x, y);
 }
 
+function platform_copy_text_to_clipboard(text_ptr) {
+    const buffer = wasm.instance.exports.memory.buffer;
+    const text = cstr_by_ptr(buffer, text_ptr);
+
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(text);
+    }
+}
+
 function platform_panic(file_path_ptr, line, message_ptr) {
     const buffer = wasm.instance.exports.memory.buffer;
     const file_path = cstr_by_ptr(buffer, file_path_ptr);
@@ -92,11 +101,6 @@ function platform_log(message_ptr) {
 }
 
 let prev = null;
-let touchStartX = null;
-let touchStartY = null;
-let touchEndX = null;
-let touchEndY = null;
-let touchStartTimestamp = null;
 function loop(timestamp) {
     if (prev !== null) {
         wasm.instance.exports.game_update((timestamp - prev)*0.001);
@@ -120,6 +124,7 @@ WebAssembly.instantiateStreaming(fetch('game.wasm'), {
         platform_panic,
         platform_log,
         platform_text_width,
+        platform_copy_text_to_clipboard,
         fmodf,
     }
 }).then((w) => {
@@ -127,12 +132,16 @@ WebAssembly.instantiateStreaming(fetch('game.wasm'), {
 
     wasm.instance.exports.game_init(app.width, app.height);
 
+    app.addEventListener('wheel', (e) => {
+        wasm.instance.exports.game_wheel(e.wheelDelta);
+    });
+
     app.addEventListener('mousedown', (e) => {
-        wasm.instance.exports.game_mouse_down();
+        wasm.instance.exports.game_mouse_pressed();
     })
 
     app.addEventListener('mouseup', (e) => {
-        wasm.instance.exports.game_mouse_up();
+        wasm.instance.exports.game_mouse_released();
     })
 
     app.addEventListener('mousemove', (e) => {
@@ -142,44 +151,32 @@ WebAssembly.instantiateStreaming(fetch('game.wasm'), {
     });
 
     document.addEventListener('keydown', (e) => {
-        switch (e.key) {
-        case "ArrowLeft":  wasm.instance.exports.game_keydown("a".charCodeAt()); break;
-        case "ArrowRight": wasm.instance.exports.game_keydown("d".charCodeAt()); break;
-        case "ArrowUp":    wasm.instance.exports.game_keydown("w".charCodeAt()); break;
-        case "ArrowDown":  wasm.instance.exports.game_keydown("s".charCodeAt()); break;
-        default:           wasm.instance.exports.game_keydown(e.key.charCodeAt());
+        if (e.code == 'ShiftLeft') {
+            wasm.instance.exports.game_keydown(0);
         }
     });
 
-    document.addEventListener("touchstart", (e) => {
-        touchStartX = e.targetTouches[0].screenX;
-        touchStartY = e.targetTouches[0].screenY;
-        touchStartTimestamp = e.timeStamp;
-    }, false);
-    document.addEventListener('touchmove', (e) => {
-        touchEndX = e.targetTouches[0].screenX;
-        touchEndY = e.targetTouches[0].screenY;
-    }, false);
-    document.addEventListener('touchend', (e) => {
-        const deltaX = touchEndX - touchStartX;
-        const deltaY = touchEndY - touchStartY;
-        const deltaTime = e.timeStamp - touchStartTimestamp;
-        const distance = Math.sqrt(deltaX*deltaX + deltaY*deltaY);
-        const intensity = distance / deltaTime;
-        const angle = mod(Math.atan2(deltaY, deltaX), 2*Math.PI);
-        const THRESHOLD = 0.2;
-        if (intensity > THRESHOLD) {
-            const QOP = Math.PI/4; // Quater of Pee
-            if ((0*QOP <= angle && angle < 1*QOP) || (7*QOP <= angle && angle < 8*QOP)) {
-                wasm.instance.exports.game_keydown('d'.charCodeAt());
-            } else if (1*QOP <= angle && angle < 3*QOP) {
-                wasm.instance.exports.game_keydown('s'.charCodeAt());
-            } else if (3*QOP <= angle && angle < 5*QOP) {
-                wasm.instance.exports.game_keydown('a'.charCodeAt());
-            } else if (5*QOP <= angle && angle < 7*QOP) {
-                wasm.instance.exports.game_keydown('w'.charCodeAt());
-            }
+    document.addEventListener('keyup', (e) => {
+        if (e.code == 'ShiftLeft') {
+            wasm.instance.exports.game_keyup(0);
         }
+    });
+
+    app.addEventListener("touchstart", (e) => {
+        const rect = app.getBoundingClientRect();
+        const x = Math.floor((e.targetTouches[0].clientX - rect.left)/app.clientWidth*app.width);
+        const y = Math.floor((e.targetTouches[0].clientY - rect.top)/app.clientHeight*app.height);
+        wasm.instance.exports.game_mouse_move(x, y);
+        wasm.instance.exports.game_mouse_pressed();
+    }, false);
+    app.addEventListener('touchmove', (e) => {
+        const rect = app.getBoundingClientRect();
+        const x = Math.floor((e.targetTouches[0].clientX - rect.left)/app.clientWidth*app.width);
+        const y = Math.floor((e.targetTouches[0].clientY - rect.top)/app.clientHeight*app.height);
+        wasm.instance.exports.game_mouse_move(x, y);
+    }, false);
+    app.addEventListener('touchend', (e) => {
+        wasm.instance.exports.game_mouse_released();
     }, false);
 
     const buffer = wasm.instance.exports.memory.buffer;
